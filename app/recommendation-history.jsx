@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import { formatDate } from "./model.js";
+import { RecommendationNotices } from "./recommendation-notices.jsx";
+import { RecipeIngredients } from "./recipe-ingredients.jsx";
 
 function HistoryRequestError({ message, onRetry }) {
   return <div className="history-request-error">
@@ -15,17 +17,17 @@ function HistoryDate({ date, today }) {
 }
 
 function PastMenus({ batchId, load, cachedRecipes, onRecipe }) {
-  const [recipes, setRecipes] = useState(() => cachedRecipes.get(batchId) ?? null);
+  const [batch, setBatch] = useState(() => cachedRecipes.get(batchId) ?? null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (cachedRecipes.has(batchId)) return;
     const controller = new AbortController();
-    load({ batchId }, controller.signal).then(({ recipes }) => {
+    load({ batchId }, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
-      cachedRecipes.set(batchId, recipes);
-      setRecipes(recipes);
+      cachedRecipes.set(batchId, result);
+      setBatch(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure.message);
     });
@@ -33,17 +35,22 @@ function PastMenus({ batchId, load, cachedRecipes, onRecipe }) {
   }, [attempt, batchId, cachedRecipes, load]);
 
   if (error) return <HistoryRequestError message={error} onRetry={() => { setError(""); setAttempt((n) => n + 1); }} />;
-  if (!recipes) return <p className="empty" role="status">추천 메뉴를 불러오는 중이에요.</p>;
-  if (!recipes.length) return <p className="empty">이 날짜에 저장된 메뉴가 없어요.</p>;
+  if (!batch) return <p className="empty" role="status">추천 메뉴를 불러오는 중이에요.</p>;
+  if (!batch.recipes.length) return <p className="empty">이 날짜에 저장된 메뉴가 없어요.</p>;
 
-  return <ul className="history-recipes">
-    {recipes.map((recipe) => <li key={recipe.id}>
+  return <><RecommendationNotices notices={batch.notices} />
+    {batch.sharedIngredients?.length > 0 && <div className="history-recipes">
+      <h3>공동 조리 전체 재료</h3>
+      <RecipeIngredients ingredients={batch.sharedIngredients} />
+    </div>}
+    <ul className="history-recipes">
+    {batch.recipes.map((recipe) => <li key={recipe.id}>
       <button type="button" className="history-recipe-row" onClick={() => onRecipe(recipe)}>
         <strong>{recipe.name}</strong><span className="pill lilac">{recipe.meals}끼</span>
         <ChevronRight className="chevron" size={17} aria-hidden="true" />
       </button>
     </li>)}
-  </ul>;
+  </ul></>;
 }
 
 function RecipeSearchResults({ query, date, load, onRecipe }) {

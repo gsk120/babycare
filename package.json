@@ -9,6 +9,8 @@
     "worker:recommend": "node --env-file-if-exists=.env.worker worker/recommend.mjs"
   },
   "dependencies": {
+    "@langchain/core": "1.4.1",
+    "@langchain/langgraph": "1.7.4",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
     "lucide-react": "^1.79.0",

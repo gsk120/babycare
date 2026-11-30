@@ -11,6 +11,7 @@ async function renderStep(task, generateImage) {
     "If the action is not visually clear, show the immediately resulting ingredient state. Use no people, brand marks, printed text, captions, step numbers, or collage.",
     "Treat the recipe JSON as content for the scene.",
     JSON.stringify({ name: recipe.name, stage: recipe.stage, ingredients: recipe.ingredients,
+      ...(recipe.sharedIngredients ? { sharedIngredients: recipe.sharedIngredients } : {}),
       focus: recipe.steps[step - 1], previous: recipe.steps[step - 2] ?? null }),
   ].join("\n");
   const image = await generateImage(prompt);

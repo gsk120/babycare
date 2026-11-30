@@ -197,6 +197,10 @@ h1 { font-weight: 850; font-size: clamp(1.9rem, 6vw, 2.28rem); letter-spacing: -
 .muted { color: var(--muted); }
 small.muted { font-size: .84rem; }
 .record-card p + small { margin-top: 6px; display: block; }
+.record-actions { display: flex; justify-content: flex-end; align-items: center; gap: 14px; }
+.text-button.danger-button { color: #9e2d48; padding-inline: 4px; }
+.primary-button.danger-button { background: #9e2d48; }
+.primary-button.danger-button:hover { background: #84233a; }
 .settings-card { padding: 15px; display: grid; gap: 13px; }
 .settings-card .section-title { margin-bottom: 1px; }
 .settings-card p { line-height: 1.55; color: var(--secondary); }
@@ -244,6 +248,10 @@ html:has(.sheet[open]), body:has(.sheet[open]) { overflow: hidden; overscroll-be
 .sheet h3 { font-size: 1rem; padding-top: 13px; }
 .source-line { display: flex; align-items: center; gap: 6px; font-size: .88rem; }
 .info-band { margin-top: 12px; background: #f2e9fa; color: var(--purple-deep); padding: 10px; border-radius: 10px; }
+.recommendation-notices { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; }
+.recommendation-notices li { background: #f2e9fa; border-radius: 10px; padding: 10px 12px; color: var(--purple-deep); overflow-wrap: anywhere; }
+.recommendation-notices p { font-size: .88rem; line-height: 1.5; margin: 3px 0 0; }
+.history-batch .recommendation-notices { margin-inline: 14px; }
 .detail-list { padding: 0; margin: 8px 0 0; list-style-type: none; }
 .detail-list li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .cooking-note { margin-top: 6px; font-size: .82rem; line-height: 1.5; }

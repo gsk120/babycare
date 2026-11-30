@@ -6,10 +6,12 @@ import {
   CookingPot, House, KeyRound, LogOut, Package, Plus, Settings as SettingsIcon,
   Smartphone, UserRound, Utensils, X,
 } from "lucide-react";
-import { formatDate, maxCookingEnvironmentLength, monthsOld, shoppingList, stages, todayInKorea, units, weekdays } from "./model";
+import { formatDate, monthsOld, shoppingList, stages, todayInKorea, units, weekdays } from "./model";
 import { cookingStepTitle } from "../lib/cooking-steps.js";
 import { createRecipeImageCache, recipeImagePollInterval } from "./recipe-image-cache.js";
 import { RecommendationHistory } from "./recommendation-history.jsx";
+import { RecommendationNotices } from "./recommendation-notices.jsx";
+import { RecipeIngredients } from "./recipe-ingredients.jsx";
 
 const tabs = [
   { id: "today", name: "오늘", Icon: House },
@@ -63,9 +65,10 @@ function Overlay({ title, onClose, children }) {
 }
 
 function Today({ data, date, onRecipe, onRecord }) {
-  const { profile, recommendation } = data;
+  const { profile, recommendation, recommendationFailure } = data;
   const recipes = recommendation?.recipes ?? [];
-  const shopping = shoppingList(data.inventory, recipes);
+  const sharedIngredients = recommendation?.sharedIngredients ?? [];
+  const shopping = shoppingList(data.inventory, [...recipes, { ingredients: sharedIngredients }]);
   const hasProfile = Boolean(profile.birth);
   return <>
     <section className="greeting">
@@ -75,7 +78,13 @@ function Today({ data, date, onRecipe, onRecord }) {
         ? <p><span className="age-dot" />생후 {monthsOld(profile.birth, date)}개월 · {profile.stage} 이유식</p>
         : <a className="text-button" href="#settings">아이 프로필 설정하기</a>}
     </section>
-    {!recipes.length ? <Empty>저장된 추천이 아직 없어요. 추천이 준비되면 여기에 표시돼요.</Empty> : <>
+    {recommendationFailure && <RecommendationNotices notices={[{
+      heading: "오늘의 추천을 준비하지 못했어요",
+      detail: recommendationFailure === "insufficient_recipes"
+        ? "이유식 단계에 맞고 책의 기준 분량을 확인할 수 있는 메뉴가 충분하지 않아요."
+        : "책의 배합과 조리법을 지키면서 설정한 메뉴 수와 총 끼 수를 맞추지 못했어요.",
+    }]} />}
+    {!recipes.length ? (!recommendationFailure && <Empty>저장된 추천이 아직 없어요. 추천이 준비되면 여기에 표시돼요.</Empty>) : <>
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-caption">
           <div className="hero-icon"><Utensils size={20} /></div>
@@ -83,6 +92,11 @@ function Today({ data, date, onRecipe, onRecord }) {
           <div className="meal-count"><strong>{recommendation.menuCount}가지</strong><span></span><strong>{recommendation.meals}끼</strong></div>
         </div>
       </section>
+      <RecommendationNotices notices={recommendation.notices} />
+      {sharedIngredients.length > 0 && <section className="dashboard-section">
+        <SectionTitle title="공동 조리 전체 재료" />
+        <RecipeIngredients ingredients={sharedIngredients} />
+      </section>}
       <section className="dashboard-section">
         <SectionTitle title="추천 메뉴"><a className="text-button" href={"#" + historyRoute}>지난 추천 보기 <ChevronRight size={16} /></a></SectionTitle>
         <div className="recipe-list">
@@ -170,7 +184,12 @@ function RecipeDetails({ recipe, onRecord, imageCache }) {
     <div className="info-band">추천 분량 <strong>{recipe.meals}끼</strong></div>
     {recipe.reason && <p className="recipe-reason">{recipe.reason}</p>}
     <h3>이 추천의 재료량</h3>
-    <ul className="detail-list">{recipe.ingredients.map((item, index) => <li key={index}><span>{item.name}</span><strong>{item.quantity}{item.unit}</strong></li>)}</ul>
+    <RecommendationNotices notices={recipe.notices} />
+    <RecipeIngredients ingredients={recipe.ingredients} />
+    {recipe.sharedIngredients?.length > 0 && <>
+      <h3>공동 조리 전체 재료</h3>
+      <RecipeIngredients ingredients={recipe.sharedIngredients} />
+    </>}
     <h3>조리 순서</h3>
     {(loadingImages || pendingImages) && <p role="status" className="muted cooking-note">
       {loadingImages ? "조리 이미지를 불러오는 중이에요." : "아직 생성 중인 조리 이미지가 있어요."}
@@ -239,7 +258,7 @@ function InventoryForm({ item, entries, onSave, saving }) {
   </form>;
 }
 
-function Records({ entries, onAdd }) {
+function Records({ entries, onAdd, onDeleteFeedback, saving }) {
   return <>
     <div className="split-line"><h2>최근 기록</h2><button className="primary-button compact" onClick={onAdd}><Plus size={19} />기록 추가</button></div>
     <div className="record-list">{entries.length ? entries.map((entry) => <article className="card record-card" key={entry.id}>
@@ -247,11 +266,15 @@ function Records({ entries, onAdd }) {
       <h3>{entry.recipe || entry.kind + " 기록"}</h3>
       {entry.notes && <p>{entry.notes}</p>}
       {entry.usage?.length > 0 && <small className="muted">사용 재료 · {entry.usage.map((item) => item.name + " " + item.quantity + item.unit).join(", ")}</small>}
+      {entry.notes && <div className="record-actions">
+        <button type="button" className="text-button danger-button" disabled={saving}
+          onClick={() => onDeleteFeedback(entry.id)}>피드백 삭제</button>
+      </div>}
     </article>) : <Empty>아직 기록이 없어요.</Empty>}</div>
   </>;
 }
 
-function RecordsPage({ history, entries, date, onAdd, onRecipe }) {
+function RecordsPage({ history, entries, date, onAdd, onRecipe, onDeleteFeedback, saving }) {
   return <>
     <div className="page-intro"><h1>기록</h1></div>
     <nav className="records-tabs" aria-label="기록 메뉴">
@@ -260,7 +283,7 @@ function RecordsPage({ history, entries, date, onAdd, onRecipe }) {
     </nav>
     {history
       ? <RecommendationHistory date={date} load={loadRecommendationHistory} onRecipe={onRecipe} />
-      : <Records entries={entries} onAdd={onAdd} />}
+      : <Records entries={entries} onAdd={onAdd} onDeleteFeedback={onDeleteFeedback} saving={saving} />}
   </>;
 }
 
@@ -269,12 +292,20 @@ function RecordForm({ recipe, recipes, date, onSave, saving }) {
   const [selected, setSelected] = useState(recipe?.id ?? "");
   const entryId = useRef(null);
   const current = recipes.find((item) => item.id === selected);
+  const measured = (current?.ingredients ?? [])
+    .filter((item) => typeof item.quantity === "number")
+    .map((item) => ({ ...item, shared: false }));
+  if (current?.recordSharedIngredients) {
+    measured.push(...(current.sharedIngredients ?? [])
+      .filter((item) => typeof item.quantity === "number")
+      .map((item) => ({ ...item, name: item.name === "생쌀" ? "쌀" : item.name, shared: true })));
+  }
 
   function submit(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (!entryId.current) entryId.current = crypto.randomUUID();
-    const usage = kind === "조리" ? (current?.ingredients ?? []).map((item, index) => ({
+    const usage = kind === "조리" ? measured.map((item, index) => ({
       ...item, quantity: Number(form.get("usage-" + index)),
     })).filter((item) => item.quantity > 0) : [];
     onSave({ id: entryId.current, kind, recipe: current?.name ?? form.get("dish"), date: form.get("date"), notes: form.get("notes").trim(), usage });
@@ -287,10 +318,14 @@ function RecordForm({ recipe, recipes, date, onSave, saving }) {
     </div>
     {recipes.length > 0 && <Field label="추천 메뉴"><select value={selected} onChange={(event) => setSelected(event.target.value)}><option value="">직접 입력</option>{recipes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>}
     {!current && <Field label="메뉴 이름 (선택)"><input name="dish" maxLength={150} /></Field>}
-    {kind === "조리" && current && <fieldset className="usage-fieldset" key={current.id}><legend>실제로 사용한 재료</legend>
-      {current.ingredients.map((item, index) => <Field key={index} label={item.name + " (" + item.unit + ")"}><input name={"usage-" + index} type="number" min="0" step=".001" required defaultValue={item.quantity} /></Field>)}
+    {kind === "조리" && measured.length > 0 && <fieldset className="usage-fieldset" key={current.id}><legend>실제로 사용한 재료</legend>
+      {measured.map((item, index) => <Field key={index} label={(item.shared ? "공동 조리 전체 · " : "") + item.name + " (" + item.unit + ")"}>
+        <input name={"usage-" + index} type="number" min="0" step=".001" required defaultValue={item.quantity} />
+      </Field>)}
     </fieldset>}
-    <Field label="피드백"><textarea name="notes" rows={4} maxLength={1200} placeholder="예: 오늘은 잘 먹었어요. 다음엔 조금 더 묽게 만들어 주세요." required={kind === "식사" || !current} /></Field>
+    <Field label="피드백"><textarea name="notes" rows={4} maxLength={1200}
+      placeholder={kind === "조리" ? "예: 앞으로 압력밥솥으로 만들 수 있는 메뉴를 추천해 주세요." : "예: 오늘은 잘 먹었어요. 다음엔 조금 더 묽게 만들어 주세요."}
+      required={kind === "식사" || !measured.length} /></Field>
     <button className="primary-button full" type="submit" disabled={saving}>{saving ? "저장 중…" : "기록 저장"}</button>
   </form>;
 }
@@ -306,7 +341,6 @@ function SettingsPage({ profile, familyName, date, onSave, onLogout, onChangePas
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const child = form.get("child").trim();
-    const cookingEnvironment = form.get("cookingEnvironment").trim();
     const meals = Number(form.get("meals"));
     const menuCount = Number(form.get("menuCount"));
     if (!child) return setError("아이 이름을 입력해 주세요.");
@@ -314,8 +348,7 @@ function SettingsPage({ profile, familyName, date, onSave, onLogout, onChangePas
     if (meals < menuCount) return setError("총 끼 수는 메뉴 수 이상이어야 해요.");
     setError("");
     onSave({ child, birth: form.get("birth"), stage: form.get("stage"),
-      days: weekdays.filter((day) => days.includes(day)), menuCount, meals,
-      ...(cookingEnvironment !== (profile.cookingEnvironment ?? "") && { cookingEnvironment }) });
+      days: weekdays.filter((day) => days.includes(day)), menuCount, meals });
   }
   return <>
     <div className="page-intro"><h1>설정</h1><p>{familyName}의 아이 정보와 이유식 일정을 관리해요.</p></div>
@@ -337,15 +370,6 @@ function SettingsPage({ profile, familyName, date, onSave, onLogout, onChangePas
           <Field label="메뉴 수"><input name="menuCount" type="number" min="1" max="30" defaultValue={profile.menuCount} required /></Field>
           <Field label="총 끼 수"><input name="meals" type="number" min="1" max="99" defaultValue={profile.meals} required /></Field>
         </div>
-      </section>
-      <section className="card settings-card">
-        <SectionTitle title="조리 환경" />
-        <Field label="조리 도구와 사용 방식 (선택)">
-          <textarea name="cookingEnvironment" rows={3} maxLength={maxCookingEnvironmentLength}
-            defaultValue={profile.cookingEnvironment ?? ""}
-            placeholder="예: 휘슬러 비타퀵 압력밥솥으로 이유식을 만들 거예요." />
-        </Field>
-        <p className="muted">저장한 내용은 다음 추천의 조리 순서에 반영돼요.</p>
       </section>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary-button full" type="submit" disabled={saving}>{saving ? "저장 중…" : "설정 저장"}</button>
@@ -649,7 +673,8 @@ export default function Babycare() {
         {currentPage === "today" && <Today data={data} date={date} onRecipe={openRecipe} onRecord={openRecord} />}
         {currentPage === "inventory" && <Inventory entries={data.inventory} onAdd={() => show({ type: "inventory" })} onEdit={(item) => show({ type: "inventory", item })} />}
         {currentTab === "records" && <RecordsPage history={currentPage === historyRoute} entries={data.records} date={date}
-          onAdd={() => openRecord()} onRecipe={openRecipe} />}
+          onAdd={() => openRecord()} onRecipe={openRecipe} saving={saving}
+          onDeleteFeedback={(id) => show({ type: "deleteFeedback", id })} />}
         {currentPage === "settings" && <SettingsPage profile={data.profile} familyName={data.family.name} date={date} saving={saving} onLogout={logout} onChangePassword={() => show({ type: "password" })} onSave={(profile) => save("profile", profile, "설정을 저장했어요.")} />}
       </>}
     </main>
@@ -671,6 +696,19 @@ export default function Babycare() {
     {data && overlay?.type === "record" && <Overlay key="record" title="조리·식사 기록 추가" onClose={close}>
       {error && <p className="error page-error" role="alert">{error}</p>}
       <RecordForm recipe={overlay.recipe} recipes={recordRecipes} date={date} saving={saving} onSave={(record) => save("record", record, "기록을 저장했어요.")} />
+    </Overlay>}
+    {data && overlay?.type === "deleteFeedback" && <Overlay key="deleteFeedback" title="피드백 기록 삭제" onClose={close}>
+      <div className="form">
+        <p>이 기록을 삭제할까요? 삭제한 기록은 목록에서 사라지고 다음 AI 추천에서 제외돼요.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="record-actions">
+          <button type="button" className="text-button" onClick={close} disabled={saving}>취소</button>
+          <button type="button" className="primary-button compact danger-button" disabled={saving}
+            onClick={() => save("deleteFeedback", { id: overlay.id }, "피드백 기록을 삭제했어요.")}>
+            {saving ? "삭제 중…" : "피드백 삭제"}
+          </button>
+        </div>
+      </div>
     </Overlay>}
   </div>;
 }

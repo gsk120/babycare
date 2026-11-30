@@ -16,6 +16,13 @@ next-env.d.ts
 # Internal requirements, database setup and local CA certificate
 /PRD.md
 /sql/
+/worker/add-cooking-environment.sql
+/worker/remove-legacy-pdf-schema.sql
+/worker/store-recipe-step-images.sql
+/worker/store-recommendation-citations.sql
+/worker/allow-feedback-deletion.sql
+/worker/store-recommendation-outcomes.sql
+/worker/store-shared-cooking.sql
 /prod-ca-2021.crt
 
 # Local reference PDFs and vector indexes

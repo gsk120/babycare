@@ -15,8 +15,8 @@ iMac 워커가 Vercel API에서 가족 한 곳의 설정을 읽고 로컬 Chroma
    # BABYCARE_CHROMA_DIR=.chroma/babycare-reference
    ```
 
-2. 새 테스트 DB에는 프로젝트의 `sql/schema.sql`과 `sql/add-feature-tables.sql`을 순서대로 적용한다. 기존 DB는 [추천 출처 저장 마이그레이션](./store-recommendation-citations.sql)을 적용한 뒤 새 API를 사용한다. 추천 항목에서 책 제목과 페이지를 저장하고, PDF 목록과 파일은 iMac에서 관리한다. 테스트 가족의 UUID와 사용자 계정에서 저장한 아이 프로필·추천 설정을 준비한다.
-3. 프로젝트 루트에서 Node.js 22.14 이상과 Python 3.12를 사용한다. Python 의존성은 테스트한 버전으로 설치한다.
+2. 새 테스트 DB에는 프로젝트의 `sql/schema.sql`과 `sql/add-feature-tables.sql`을 순서대로 적용한다. 기존 DB는 필요한 경우 [추천 출처 저장 마이그레이션](./store-recommendation-citations.sql)을 적용한다. 새 테스트 DB와 기존 DB 모두 [추천 안내 저장](./store-recommendation-outcomes.sql)과 [공동 조리 재료 저장](./store-shared-cooking.sql) 마이그레이션을 적용한 뒤 새 웹앱과 워커를 사용한다. 테스트 가족의 UUID와 아이 프로필·추천 설정을 준비한다.
+3. 프로젝트 루트에서 Node.js 22.14 이상과 Python 3.12를 사용한다. `npm ci`로 LangGraph를 포함한 Node.js 의존성을 설치한다. Python 의존성은 테스트한 버전으로 설치한다.
 
    ```sh
    python3.12 -m venv .chroma/babycare-reference/venv
@@ -51,9 +51,11 @@ iMac의 프로젝트 루트에서 실행한다. 로컬 서버용 `.env.local`에
 
 수동 실행은 한국 시간 기준 오늘에 대해 동작한다. 가족이 등록한 추천 요일은 자정 예약 단계에서 적용한다.
 
-## 가족별 조리 환경
+LangGraph 워크플로는 검수한 Chroma 자료를 단계별로 넓게 검색하고, 책의 기준 회분과 재료 표기를 확인해 분량을 계산할 수 있는 메뉴를 Codex에 전달한다. ‘약간’ 같은 표기는 화면에 유지한다. 명시적인 칸막이 요청이 있으면 검수한 원본 전체의 메뉴 수와 끼 수가 가족 설정에 맞는 묶음을 함께 검토한다. 공동 재료는 묶음 단위로 관리한다. 필수 조건을 충족한 대체 조합을 시도한 뒤 결과 또는 추천을 준비하지 못한 이유를 저장한다.
 
-기존 DB에는 [조리 환경 컬럼 마이그레이션](./add-cooking-environment.sql)을 적용한다. 가족이 웹 설정에서 조리 환경을 저장하면 워커는 다음 추천에서 최신 설정을 읽어 조리법에 반영한다.
+## 기록의 피드백 삭제
+
+기존 DB에 [피드백 삭제 권한 마이그레이션](./allow-feedback-deletion.sql)을 적용한 뒤 웹앱을 업데이트한다. 앞서 제약조건을 제거하는 버전의 SQL을 적용했더라도 이 버전의 권한 부여가 필요하다. 선택한 피드백 기록 한 건을 삭제하면 워커는 다음 추천 전에 남은 피드백으로 가족별 지침을 다시 만든다.
 
 ## 조리 단계별 이미지
 
