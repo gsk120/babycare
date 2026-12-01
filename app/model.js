@@ -2,8 +2,8 @@ export const weekdays = ["월", "화", "수", "목", "금", "토", "일"];
 export const stages = ["초기", "중기", "후기", "완료기"];
 export const units = ["g", "ml", "개", "팩", "장", "큰술", "작은술", "스푼", "컵", "방울", "모", "마리", "대", "쪽", "줄기", "톨"];
 
-export function todayInKorea() {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+export function todayInKorea(now = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
 export function formatDate(date) {

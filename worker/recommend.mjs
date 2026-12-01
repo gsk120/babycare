@@ -3,16 +3,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { todayInKorea } from "../app/model.js";
 import { maxFamilyInstructions, recommendationWorkflowVersion } from "../lib/recommendation.js";
 import { workerApi, workerRequest } from "./api.js";
 import { familyInstructionsFor, selectRecommendation } from "./codex.js";
 import { processRecipeImages } from "./recipe-images.js";
 import { runRecommendationWorkflow } from "./recommendation-workflow.js";
+import { appRoot, withRecommendationLock } from "./schedule-state.js";
 
 const execute = promisify(execFile);
-const appRoot = fileURLToPath(new URL("../", import.meta.url));
 const familyPromptVersion = 3;
 
 async function localFamilyInstructions(job, origin, familyId) {
@@ -63,38 +63,99 @@ async function renderSavedRecipeImages(familyId, batch) {
   }
 }
 
-async function main() {
-  const { values } = parseArgs({ options: { family: { type: "string" }, preview: { type: "boolean" }, help: { type: "boolean" } } });
-  if (values.help) {
-    console.log("npm run worker:recommend -- --family <가족 UUID> [--preview]");
-    return;
-  }
-  if (!values.family) throw new Error("--family에 대상 가족 UUID를 지정해 주세요.");
-  const { url, token } = workerApi("/api/worker/recommendations");
+async function recommendFamily({ url, token }, familyId, { date, preview } = {}) {
   const jobUrl = new URL(url);
-  jobUrl.searchParams.set("familyId", values.family);
+  jobUrl.searchParams.set("familyId", familyId);
+  if (date) {
+    jobUrl.searchParams.set("mode", "scheduled");
+    jobUrl.searchParams.set("date", date);
+  }
   const job = await workerRequest(jobUrl, token);
+  if (date && ["already_saved", "not_scheduled"].includes(job.status)) return job;
   if (job.status === "already_saved") {
     console.log(JSON.stringify(job));
-    if (!values.preview) await renderSavedRecipeImages(values.family, job.batch);
-    return;
+    if (!preview) await renderSavedRecipeImages(familyId, job.batch);
+    return job;
   }
-  if (job.status !== "ready") throw new Error("워커 작업을 가져오지 못했어요.");
+  if (job.status !== "ready" || (date && job.input?.date !== date)) throw new Error("워커 작업을 가져오지 못했어요.");
 
-  const { instructions, partitionCooking } = await localFamilyInstructions(job, url.origin, values.family);
+  const { instructions, partitionCooking } = await localFamilyInstructions(job, url.origin, familyId);
   const result = await runRecommendationWorkflow(job.input, {
     partitionCooking,
     search: () => search(job.input, instructions, partitionCooking),
     select: (references, previousResult) => selectRecommendation({ ...job.input, partitionCooking }, instructions, references, previousResult),
   });
-  if (values.preview) {
+  if (preview) {
     console.log(JSON.stringify({ status: result.failure ? "unavailable" : "preview", date: job.input.date, ...result }, null, 2));
     return;
   }
-  const saved = await workerRequest(url, token, { familyId: values.family, date: job.input.date,
-    snapshot: job.snapshot, workflowVersion: recommendationWorkflowVersion, ...result });
-  console.log(JSON.stringify(saved));
-  if (saved.batch) await renderSavedRecipeImages(values.family, saved.batch);
+  const saved = await workerRequest(url, token, { familyId, date: job.input.date,
+    snapshot: job.snapshot, workflowVersion: recommendationWorkflowVersion, ...result,
+    ...(date && { scheduled: true }) });
+  if (!date) console.log(JSON.stringify(saved));
+  if (saved.batch && (!date || saved.status === "saved")) await renderSavedRecipeImages(familyId, saved.batch);
+  return saved;
+}
+
+async function runScheduled(expectedDate) {
+  let date = expectedDate ?? todayInKorea();
+  let listFailed = false;
+  const counts = { saved: 0, skipped: 0, failed: 0 };
+  try {
+    const api = workerApi("/api/worker/recommendations");
+    const listUrl = new URL(api.url);
+    listUrl.searchParams.set("mode", "scheduled");
+    const work = await workerRequest(listUrl, api.token);
+    if (!Array.isArray(work.families) || !/^\d{4}-\d{2}-\d{2}$/.test(work.date)) {
+      throw new Error("오늘의 추천 대상 목록을 가져오지 못했어요. 예약 API가 배포됐는지 확인해 주세요.");
+    }
+    if (expectedDate && work.date !== expectedDate) throw new Error("목록을 가져오는 중 한국 날짜가 바뀌었어요.");
+    date = work.date;
+    for (const { familyId, alreadySaved } of work.families) {
+      try {
+        if (alreadySaved) {
+          counts.skipped += 1;
+          continue;
+        }
+        const result = await recommendFamily(api, familyId, { date });
+        if (result.status === "saved") counts.saved += 1;
+        else if (["already_saved", "not_scheduled"].includes(result.status)) counts.skipped += 1;
+        else throw new Error(result.reason || "추천을 저장하지 못했어요.");
+      } catch (error) {
+        counts.failed += 1;
+        console.error(`[${date}] 가족 ${familyId} 추천 실패. ${error.message}`);
+      }
+    }
+  } catch (error) {
+    console.error(`[${date}] 예약 실행 실패. ${error.message}`);
+    listFailed = true;
+  } finally {
+    console.log(`[${date}] 추천 저장 ${counts.saved}건, 건너뜀 ${counts.skipped}건, 실패 ${counts.failed}건`);
+  }
+  return listFailed || counts.failed > 0 ? 1 : 0;
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    family: { type: "string" }, preview: { type: "boolean" }, help: { type: "boolean" },
+    scheduled: { type: "boolean" }, daemon: { type: "boolean" }, automatic: { type: "boolean" },
+  } });
+  if (values.help) {
+    console.log("npm run worker:recommend -- --family <가족 UUID> [--preview]");
+    return;
+  }
+  if (values.scheduled && !values.family && !values.preview) {
+    if (values.automatic) return; // Old LaunchAgents are retired by schedule start.
+    if (values.daemon) {
+      const { startScheduleDaemon } = await import("./schedule-daemon.js");
+      await startScheduleDaemon(runScheduled);
+    } else {
+      process.exitCode = await withRecommendationLock(() => runScheduled());
+    }
+    return;
+  }
+  if (!values.family || values.scheduled || values.daemon || values.automatic) throw new Error("--family에 대상 가족 UUID를 지정해 주세요.");
+  await withRecommendationLock(() => recommendFamily(workerApi("/api/worker/recommendations"), values.family, values));
 }
 
 main().catch((error) => {

@@ -21,6 +21,7 @@ const commands = {
   restart: "restart [--port <포트>]     웹 서버 재시작 (기본값은 기존 포트)",
   logs: "logs [--lines <수>] [-f]     웹 서버 로그 확인 (기본 50줄, -f는 실시간)",
   worker: "worker --family-id <UUID> [--preview]   해당 가족의 오늘 추천 실행",
+  schedule: "schedule <start|stop|status|set|run>   추천 예약 워커 관리",
   images: "images --family-id <UUID>   최근 추천의 조리 이미지 생성 또는 재시도",
 };
 
@@ -29,6 +30,15 @@ function help(command) {
     console.log("./babycare " + commands[command]);
     if (command === "start") console.log("기본 주소는 http://localhost:3000입니다.");
     if (command === "worker") console.log("--preview를 붙이면 추천을 저장하지 않고 출력합니다. 워커 접속 설정은 .env.worker를 읽습니다.");
+    if (command === "schedule") console.log([
+      "  start              추천 예약 워커를 백그라운드에서 기동",
+      "  stop               진행 중인 추천을 마친 뒤 워커 종료",
+      "  status             워커 상태와 예약 설정 확인",
+      "  set --time HH:MM   매일 실행할 한국 시각 설정 (기본 00:00)",
+      "  set enable        자동 예약 켜기 (최초에는 꺼져 있음)",
+      "  set disable       자동 예약 끄기",
+      "  run                오늘 추천 대상 즉시 실행",
+    ].join("\n"));
     if (command === "images") console.log("iMac의 Codex CLI로 조리 이미지를 생성하고 이미 저장된 이미지를 재사용합니다.");
     if (command === "logs") console.log("-f, --follow  새 로그를 계속 표시합니다. Ctrl+C로 로그 보기를 끝냅니다.");
     return;
@@ -205,6 +215,10 @@ async function main() {
   const target = command === "help" ? args[0] : command;
   if (!Object.hasOwn(commands, target)) throw new Error("지원하는 명령은 ./babycare --help에서 확인해 주세요.");
   if (command === "help" || args.includes("--help") || args.includes("-h")) return help(target);
+  if (command === "schedule") {
+    const { scheduleCommand } = await import("./worker/schedule.js");
+    return scheduleCommand(args);
+  }
 
   const options = {
     start: { port: { type: "string" } },
