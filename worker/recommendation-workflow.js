@@ -61,7 +61,8 @@ function prepareChoices(references, input, partitionCooking) {
     individual: individual.filter(({ fromLatestBatch }) => !fromLatestBatch),
     shared: shared.filter((group) => group.every(({ fromLatestBatch }) => !fromLatestBatch)),
   };
-  return { all, preferred: canRecommend(fresh, input) ? fresh : all };
+  const hasRepeats = fresh.individual.length !== individual.length || fresh.shared.length !== shared.length;
+  return { all, preferred: hasRepeats && canRecommend(fresh, input) ? fresh : all };
 }
 
 function canRecommend({ individual, shared }, { menuCount }) {
@@ -182,6 +183,13 @@ export async function runRecommendationWorkflow(input, { search, select, partiti
     })
     .addNode("validate", ({ submittedChoices, outcome, best, requests }) => {
       try {
+        if (outcome?.menus?.length === 0) {
+          const [notice] = validateRecommendationNotices(outcome.notices);
+          return { previousResult: {
+            instruction: "재고나 가족 선호를 맞추기 어려우면, 지킬 수 있는 필수 조건을 모두 만족하는 대체 메뉴를 선택하고 미반영 이유를 안내해 주세요.",
+            detail: notice?.detail ?? "모델이 메뉴를 선택하지 않았어요.",
+          } };
+        }
         const proposal = buildRecommendation(outcome, submittedChoices, input, partitionCooking);
         if (requests?.some(({ ingredient, grams }) => !outcome.servingRequests.some((item) =>
           item.grams === grams && (item.ingredient.includes(ingredient) || ingredient.includes(item.ingredient))))) {
@@ -205,7 +213,10 @@ export async function runRecommendationWorkflow(input, { search, select, partiti
       previousResult && (attempt < 2 || (attempt === 2 && !best && choices.preferred !== choices.all)) ? "select" : END,
     ["select", END])
     .compile();
-  const { best, choices } = await graph.invoke({ attempt: 0 });
+  const { best, choices, previousResult } = await graph.invoke({ attempt: 0 });
   if (best) return best;
-  return { failure: canRecommend(choices.all, input) ? "no_valid_combination" : "insufficient_recipes" };
+  if (!canRecommend(choices.all, input)) {
+    return { failure: "insufficient_recipes", detail: `책에 적힌 분량을 계산할 수 있는 서로 다른 메뉴가 ${input.menuCount}개보다 적어요.` };
+  }
+  return { failure: "no_valid_combination", detail: previousResult?.detail ?? previousResult?.instruction ?? "검증을 통과한 조합을 선택하지 못했어요." };
 }

@@ -87,14 +87,15 @@ async function recommendFamily({ url, token }, familyId, { date, preview } = {})
   if (!Array.isArray(job.input?.history)) throw new Error("추천 이력을 제공하는 최신 웹 API를 먼저 배포해 주세요.");
 
   const { instructions, partitionCooking } = await localFamilyInstructions(job, url.origin, familyId, { writeCache: !preview });
-  const result = await runRecommendationWorkflow(job.input, {
+  const { detail, ...result } = await runRecommendationWorkflow(job.input, {
     partitionCooking,
     search: () => search(job.input, instructions, partitionCooking),
     select: (references, previousResult) => selectRecommendation({ ...job.input, partitionCooking }, instructions, references, previousResult),
   });
   if (preview) {
     const mealPlan = result.failure ? null : mealPlanResult(job.input, result.recipes, result.sharedIngredients);
-    console.log(JSON.stringify({ status: result.failure ? "unavailable" : "preview", date: job.input.date, ...result, mealPlan }, null, 2));
+    console.log(JSON.stringify({ status: result.failure ? "unavailable" : "preview", date: job.input.date, ...result,
+      ...(detail && { detail }), mealPlan }, null, 2));
     return;
   }
   const saved = await workerRequest(url, token, { familyId, date: job.input.date,
