@@ -1,4 +1,5 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { mealPlanContext, mealPlanPosition, menuKey, plannedNewIngredients } from "../lib/meal-plan.js";
 import { validateRecommendation, validateRecommendationIngredients, validateRecommendationNotices } from "../lib/recommendation.js";
 
 const number = "[0-9]+(?:,[0-9]{3})*(?:\\.[0-9]+)?(?:/[1-9][0-9]*)?";
@@ -20,16 +21,25 @@ function scaleStep(step, ratio, servings, meals) {
 }
 
 function prepareChoices(references, input, partitionCooking) {
+  const { positions, nextIntroduction, latestMenus, datesByMenu } = mealPlanContext(input);
   const individual = [];
   const groups = new Map();
   for (const { basis, document, ...reference } of references) {
+    const position = mealPlanPosition(positions, { name: reference.title, sources: reference.sources });
+    const key = menuKey(reference.title);
+    const history = {
+      planGroup: position?.index ?? null,
+      newIngredients: plannedNewIngredients(position ?? nextIntroduction, [...(basis?.ingredients ?? []), ...(basis?.commonIngredients ?? [])]),
+      lastRecommendedOn: datesByMenu.get(key) ?? null,
+      fromLatestBatch: latestMenus.has(key),
+    };
     if (!reference.group) {
-      if (basis) individual.push({ ...reference, ...basis });
+      if (basis) individual.push({ ...reference, ...basis, ...history });
       continue;
     }
     if (partitionCooking) {
       const group = groups.get(reference.group) ?? [];
-      group.push({ ...reference, ...(basis ?? {}) });
+      group.push({ ...reference, ...(basis ?? {}), ...history });
       groups.set(reference.group, group);
     }
   }
@@ -40,8 +50,36 @@ function prepareChoices(references, input, partitionCooking) {
       group.every(({ expectedMenus, commonIngredients, ingredients }) =>
         ingredients && (expectedMenus == null || expectedMenus === group.length) && JSON.stringify(commonIngredients) === common) &&
       group.reduce((sum, recipe) => sum + recipe.servings, 0) === input.totalMeals;
-  }).flat();
-  return { individual, shared };
+  });
+  const groupRank = ({ planGroup }) => planGroup ?? Infinity;
+  const compare = (a, b) => (groupRank(a) - groupRank(b)) || b.newIngredients.length - a.newIngredients.length ||
+    (a.lastRecommendedOn ?? "").localeCompare(b.lastRecommendedOn ?? "");
+  individual.sort(compare);
+  shared.sort((a, b) => compare([...a].sort(compare)[0], [...b].sort(compare)[0]));
+  const all = { individual, shared };
+  const fresh = {
+    individual: individual.filter(({ fromLatestBatch }) => !fromLatestBatch),
+    shared: shared.filter((group) => group.every(({ fromLatestBatch }) => !fromLatestBatch)),
+  };
+  return { all, preferred: canRecommend(fresh, input) ? fresh : all };
+}
+
+function canRecommend({ individual, shared }, { menuCount }) {
+  return shared.length > 0 || new Set(individual.map(({ title }) => menuKey(title))).size >= menuCount;
+}
+
+function focusedCandidates(individual, menuCount) {
+  const planned = individual.filter(({ planGroup, newIngredients }) => planGroup !== null || newIngredients.length > 0);
+  const rank = ({ planGroup }) => planGroup ?? Infinity;
+  const seen = new Set();
+  for (const recipe of planned) {
+    seen.add(menuKey(recipe.title));
+    if (seen.size === menuCount) {
+      return planned.filter((other) => rank(other) < rank(recipe) ||
+        (rank(other) === rank(recipe) && other.newIngredients.length >= recipe.newIngredients.length));
+    }
+  }
+  return individual.slice(0, Math.max(18, menuCount * 2));
 }
 
 function scaleIngredients(ingredients, ratio) {
@@ -135,9 +173,10 @@ export async function runRecommendationWorkflow(input, { search, select, partiti
     .addNode("search", async () => ({ references: await search() }))
     .addNode("prepare", ({ references }) => ({ choices: prepareChoices(references, input, partitionCooking) }))
     .addNode("select", async ({ choices, attempt, previousResult }) => {
+      const { individual, shared } = attempt < 2 ? choices.preferred : choices.all;
       const submittedChoices = [
-        ...choices.shared,
-        ...(attempt === 0 ? choices.individual.slice(0, Math.max(18, input.menuCount * 2)) : choices.individual),
+        ...shared.flat(),
+        ...(attempt === 0 ? focusedCandidates(individual, input.menuCount) : individual),
       ];
       return { attempt: attempt + 1, submittedChoices, outcome: await select(submittedChoices, previousResult) };
     })
@@ -160,11 +199,13 @@ export async function runRecommendationWorkflow(input, { search, select, partiti
     })
     .addEdge(START, "search")
     .addEdge("search", "prepare")
-    .addConditionalEdges("prepare", ({ choices }) => choices.individual.length < input.menuCount && !choices.shared.length ? END : "select", ["select", END])
+    .addConditionalEdges("prepare", ({ choices }) => canRecommend(choices.all, input) ? "select" : END, ["select", END])
     .addEdge("select", "validate")
-    .addConditionalEdges("validate", ({ attempt, previousResult }) => attempt < 2 && previousResult ? "select" : END, ["select", END])
+    .addConditionalEdges("validate", ({ attempt, previousResult, best, choices }) =>
+      previousResult && (attempt < 2 || (attempt === 2 && !best && choices.preferred !== choices.all)) ? "select" : END,
+    ["select", END])
     .compile();
   const { best, choices } = await graph.invoke({ attempt: 0 });
   if (best) return best;
-  return { failure: choices.individual.length < input.menuCount && !choices.shared.length ? "insufficient_recipes" : "no_valid_combination" };
+  return { failure: canRecommend(choices.all, input) ? "no_valid_combination" : "insufficient_recipes" };
 }

@@ -93,6 +93,9 @@ function Today({ data, date, onRecipe, onRecord }) {
         </div>
       </section>
       <RecommendationNotices notices={recommendation.notices} />
+      {recommendation.mealPlan?.newIngredients?.length > 0 && <div className="info-band">
+        이번 식단에서 처음 추천한 재료 <strong>{recommendation.mealPlan.newIngredients.join(", ")}</strong>
+      </div>}
       {sharedIngredients.length > 0 && <section className="dashboard-section">
         <SectionTitle title="공동 조리 전체 재료" />
         <RecipeIngredients ingredients={sharedIngredients} />

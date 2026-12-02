@@ -5,6 +5,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { todayInKorea } from "../app/model.js";
+import { mealPlanResult } from "../lib/meal-plan.js";
 import { maxFamilyInstructions, recommendationWorkflowVersion } from "../lib/recommendation.js";
 import { workerApi, workerRequest } from "./api.js";
 import { familyInstructionsFor, selectRecommendation } from "./codex.js";
@@ -13,7 +14,7 @@ import { runRecommendationWorkflow } from "./recommendation-workflow.js";
 import { appRoot, withRecommendationLock } from "./schedule-state.js";
 
 const execute = promisify(execFile);
-const familyPromptVersion = 3;
+const familyPromptVersion = 4;
 
 async function localFamilyInstructions(job, origin, familyId) {
   const directory = join(appRoot, ".babycare", "family-prompts");
@@ -78,6 +79,7 @@ async function recommendFamily({ url, token }, familyId, { date, preview } = {})
     return job;
   }
   if (job.status !== "ready" || (date && job.input?.date !== date)) throw new Error("워커 작업을 가져오지 못했어요.");
+  if (!Array.isArray(job.input.history)) throw new Error("추천 이력을 제공하는 최신 웹 API를 먼저 배포해 주세요.");
 
   const { instructions, partitionCooking } = await localFamilyInstructions(job, url.origin, familyId);
   const result = await runRecommendationWorkflow(job.input, {
@@ -86,7 +88,8 @@ async function recommendFamily({ url, token }, familyId, { date, preview } = {})
     select: (references, previousResult) => selectRecommendation({ ...job.input, partitionCooking }, instructions, references, previousResult),
   });
   if (preview) {
-    console.log(JSON.stringify({ status: result.failure ? "unavailable" : "preview", date: job.input.date, ...result }, null, 2));
+    const mealPlan = result.failure ? null : mealPlanResult(job.input, result.recipes, result.sharedIngredients);
+    console.log(JSON.stringify({ status: result.failure ? "unavailable" : "preview", date: job.input.date, ...result, mealPlan }, null, 2));
     return;
   }
   const saved = await workerRequest(url, token, { familyId, date: job.input.date,

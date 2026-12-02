@@ -23,6 +23,7 @@ next-env.d.ts
 /worker/allow-feedback-deletion.sql
 /worker/store-recommendation-outcomes.sql
 /worker/store-shared-cooking.sql
+/worker/store-recommendation-meal-plan.sql
 /prod-ca-2021.crt
 
 # Local reference PDFs and vector indexes

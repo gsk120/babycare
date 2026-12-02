@@ -51,10 +51,20 @@ def amount_number(value):
 
 
 def read_ingredients(line):
+    # The verified weight of the soaked rice makes this water ratio calculable.
+    line = re.sub(r"(생쌀 \d+g)\(불린 뒤 (\d+)g\), 물은 불린 쌀의 (\d+)배(?=,|$)",
+                  lambda match: f"{match[1]}, 물 {int(match[2]) * int(match[3])}ml", line)
     ingredients = []
     for item in re.split(r",\s*", line):
         # Preserve explicitly stated weights for a countable ingredient.
         item = re.sub(r"\s*\(불린 쌀 (?:약 )?\d+(?:\.\d+)?g\)$", "", item.strip())
+        # Some entries give a worked example followed by the verified range.
+        example_range = re.fullmatch(r"(.+?)\s+(\d+(?:\.\d+)?)g\s*\((?:원문 범위\s*)?(\d+(?:\.\d+)?)\s*[~–-]\s*(\d+(?:\.\d+)?)g\)", item)
+        if example_range:
+            name, example, lower, upper = example_range.groups()
+            if not float(lower) <= float(example) <= float(upper):
+                return None
+            item = f"{name} {lower}~{upper}g"
         amount = re.fullmatch(
             rf"(.+?)\s+(?:(각)\s+)?({NUMBER})(?:\s*[~–-]\s*({NUMBER}))?\s*"
             rf"({UNIT})(?:\s*\((\d+(?:\.\d+)?)g\))?", item, re.I,
@@ -99,9 +109,10 @@ def recipe_candidate(document, metadata):
         return {"shared": True, "basis": shared_basis(lines[0], steps, document)}
 
     # Read a batch's yield, excluding examples that only explain a single portion.
+    yield_section = re.sub(r"(완성량[^.\n]*회분)\.\s+[^.\n]*예시는\s+[^.\n]*회분\.", r"\1.", section)
     servings = {int(a or b) for a, b in re.findall(
         r"(?<![\d~–-])([1-9]\d*)\s*회분(?!\s*(?:예시|씩))|(?:ml|g)씩\s*([1-9]\d*)\s*(?:일분|개)",
-        section, re.I,
+        yield_section, re.I,
     )}
     if (len(servings) != 1 or re.search(r"\d\s*[~–-]\s*\d+\s*(?:회분|일분)|성인", section)
             or any(not re.match(r"(?:원문 )?완성량", line) for line in lines[1:])):
