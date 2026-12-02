@@ -29,7 +29,7 @@ function help(command) {
   if (command) {
     console.log("./babycare " + commands[command]);
     if (command === "start") console.log("기본 주소는 http://localhost:3000입니다.");
-    if (command === "worker") console.log("--preview를 붙이면 추천을 저장하지 않고 출력합니다. 워커 접속 설정은 .env.worker를 읽습니다.");
+    if (command === "worker") console.log("--preview를 붙이면 오늘 추천이 저장돼 있어도 새로 생성해 터미널에만 출력합니다. 워커 접속 설정은 .env.worker를 읽습니다.");
     if (command === "schedule") console.log([
       "  start              추천 예약 워커를 백그라운드에서 기동",
       "  stop               진행 중인 추천을 마친 뒤 워커 종료",

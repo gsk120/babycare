@@ -10,13 +10,14 @@ export async function GET(request) {
     authorizeWorker(request);
     const params = new URL(request.url).searchParams;
     const familyId = params.get("familyId");
-    const scheduled = params.get("mode") === "scheduled";
+    const mode = params.get("mode");
+    const scheduled = mode === "scheduled";
     const today = todayInKorea();
     if (scheduled && familyId === null) return json(await readScheduledFamilies(await getPool(), today));
     if (scheduled && params.get("date") !== today) {
       throw new RequestError(409, "한국 시간 기준 날짜가 바뀌었어요. 추천을 다시 실행해 주세요.");
     }
-    return json(await readWorkerJob(await getPool(), familyId, today, scheduled));
+    return json(await readWorkerJob(await getPool(), familyId, today, mode));
   } catch (error) {
     return errorResponse(error);
   }

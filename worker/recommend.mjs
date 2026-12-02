@@ -16,7 +16,7 @@ import { appRoot, withRecommendationLock } from "./schedule-state.js";
 const execute = promisify(execFile);
 const familyPromptVersion = 4;
 
-async function localFamilyInstructions(job, origin, familyId) {
+async function localFamilyInstructions(job, origin, familyId, { writeCache = true } = {}) {
   const directory = join(appRoot, ".babycare", "family-prompts");
   const key = createHash("sha256").update(JSON.stringify([origin, familyId.toLowerCase()])).digest("hex");
   const file = join(directory, key + ".json");
@@ -30,6 +30,7 @@ async function localFamilyInstructions(job, origin, familyId) {
   }
 
   const preferences = await familyInstructionsFor(job);
+  if (!writeCache) return preferences;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = join(directory, randomUUID() + ".tmp");
   try {
@@ -71,17 +72,21 @@ async function recommendFamily({ url, token }, familyId, { date, preview } = {})
     jobUrl.searchParams.set("mode", "scheduled");
     jobUrl.searchParams.set("date", date);
   }
+  if (preview) jobUrl.searchParams.set("mode", "preview");
   const job = await workerRequest(jobUrl, token);
+  if (preview && job.status !== "preview_ready") throw new Error("미리보기를 지원하는 최신 웹 API를 먼저 배포해 주세요.");
   if (date && ["already_saved", "not_scheduled"].includes(job.status)) return job;
   if (job.status === "already_saved") {
     console.log(JSON.stringify(job));
-    if (!preview) await renderSavedRecipeImages(familyId, job.batch);
+    await renderSavedRecipeImages(familyId, job.batch);
     return job;
   }
-  if (job.status !== "ready" || (date && job.input?.date !== date)) throw new Error("워커 작업을 가져오지 못했어요.");
-  if (!Array.isArray(job.input.history)) throw new Error("추천 이력을 제공하는 최신 웹 API를 먼저 배포해 주세요.");
+  if (job.status !== (preview ? "preview_ready" : "ready") || (date && job.input?.date !== date)) {
+    throw new Error("워커 작업을 가져오지 못했어요.");
+  }
+  if (!Array.isArray(job.input?.history)) throw new Error("추천 이력을 제공하는 최신 웹 API를 먼저 배포해 주세요.");
 
-  const { instructions, partitionCooking } = await localFamilyInstructions(job, url.origin, familyId);
+  const { instructions, partitionCooking } = await localFamilyInstructions(job, url.origin, familyId, { writeCache: !preview });
   const result = await runRecommendationWorkflow(job.input, {
     partitionCooking,
     search: () => search(job.input, instructions, partitionCooking),
