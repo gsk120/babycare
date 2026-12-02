@@ -2,6 +2,7 @@ import { clearBrowserLogin, getAuth, passwordVerificationClient, setRememberPref
 import { getPool } from "../../../lib/server/database.js";
 import { familyForUser } from "../../../lib/server/family.js";
 import { errorResponse, json, readJson, requireSameOrigin, RequestError } from "../../../lib/server/http.js";
+import { pushDeviceId, unregisterPush } from "../../../lib/server/push.js";
 import { credentials, parsePasswordChange } from "../../../lib/server/validate.js";
 
 export const runtime = "nodejs";
@@ -72,6 +73,8 @@ export async function DELETE(request) {
   try {
     requireSameOrigin(request);
     const auth = await getAuth(request);
+    const deviceId = pushDeviceId(request);
+    if (deviceId) await unregisterPush(await getPool(), deviceId);
     const { error } = await auth.auth.signOut({ scope: "local" });
     if (error && error.name !== "AuthSessionMissingError") throw error;
     await clearBrowserLogin(request);

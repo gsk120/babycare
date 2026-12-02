@@ -65,6 +65,16 @@ async function renderSavedRecipeImages(familyId, batch) {
   }
 }
 
+async function dispatchPush() {
+  try {
+    const { url, token } = workerApi("/api/worker/push-deliveries");
+    const { processed, sent } = await workerRequest(url, token, {});
+    if (processed) console.log(`추천 알림 처리 ${processed}건, 발송 ${sent}건`);
+  } catch (error) {
+    console.error(`추천 알림 발송을 요청하지 못했어요. ${error.message}`);
+  }
+}
+
 async function recommendFamily({ url, token }, familyId, { date, preview } = {}) {
   const jobUrl = new URL(url);
   jobUrl.searchParams.set("familyId", familyId);
@@ -102,6 +112,7 @@ async function recommendFamily({ url, token }, familyId, { date, preview } = {})
     snapshot: job.snapshot, workflowVersion: recommendationWorkflowVersion, ...result,
     ...(date && { scheduled: true }) });
   if (!date) console.log(JSON.stringify(saved));
+  if (saved.status === "saved") await dispatchPush();
   if (saved.batch && (!date || saved.status === "saved")) await renderSavedRecipeImages(familyId, saved.batch);
   return saved;
 }
@@ -157,7 +168,7 @@ async function main() {
     if (values.automatic) return; // Old LaunchAgents are retired by schedule start.
     if (values.daemon) {
       const { startScheduleDaemon } = await import("./schedule-daemon.js");
-      await startScheduleDaemon(runScheduled);
+      await startScheduleDaemon(runScheduled, dispatchPush);
     } else {
       process.exitCode = await withRecommendationLock(() => runScheduled());
     }

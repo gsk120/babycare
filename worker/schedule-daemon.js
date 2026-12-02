@@ -7,8 +7,9 @@ import {
 // A short wall-clock recheck covers sleep and clock changes even if the timer pauses with the Mac.
 const clockCheckMs = 10_000;
 const busyDelayMs = 1000;
+const pushCheckMs = 60_000;
 
-export async function startScheduleDaemon(runScheduled) {
+export async function startScheduleDaemon(runScheduled, dispatchPush) {
   const releaseWorker = tryAcquireLocalLock(workerLockName);
   if (!releaseWorker) {
     process.send?.("already-running");
@@ -17,6 +18,8 @@ export async function startScheduleDaemon(runScheduled) {
 
   let timer;
   let active;
+  let pushTimer;
+  let pushActive;
   let stopping;
   const arm = (delay) => {
     if (!stopping) timer = setTimeout(reconcile, delay);
@@ -60,9 +63,20 @@ export async function startScheduleDaemon(runScheduled) {
     }
   }
 
+  async function reconcilePush() {
+    pushActive = dispatchPush();
+    try {
+      await pushActive;
+    } finally {
+      pushActive = undefined;
+      if (!stopping) pushTimer = setTimeout(reconcilePush, pushCheckMs);
+    }
+  }
+
   function stop() {
     clearTimeout(timer);
-    stopping ??= Promise.resolve(active).catch(() => {}).then(() => {
+    clearTimeout(pushTimer);
+    stopping ??= Promise.allSettled([active, pushActive]).then(() => {
       server.close();
       console.log("추천 예약 워커를 종료했어요.");
       releaseWorker();
@@ -108,4 +122,5 @@ export async function startScheduleDaemon(runScheduled) {
     throw error;
   }
   void reconcile();
+  void reconcilePush();
 }

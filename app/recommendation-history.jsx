@@ -16,7 +16,7 @@ function HistoryDate({ date, today }) {
   return <time dateTime={date}>{today.startsWith(year) ? "" : year + "년 "}{formatDate(date)}</time>;
 }
 
-function PastMenus({ batchId, load, cachedRecipes, onRecipe }) {
+function PastMenus({ batchId, load, cachedRecipes, onRecipe, linkedDate, onAuthExpired }) {
   const [batch, setBatch] = useState(() => cachedRecipes.get(batchId) ?? null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -24,21 +24,24 @@ function PastMenus({ batchId, load, cachedRecipes, onRecipe }) {
   useEffect(() => {
     if (cachedRecipes.has(batchId)) return;
     const controller = new AbortController();
-    load({ batchId }, controller.signal).then((result) => {
+    load(linkedDate ? { batchId, includeToday: "1" } : { batchId }, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       cachedRecipes.set(batchId, result);
       setBatch(result);
     }).catch((failure) => {
-      if (!controller.signal.aborted) setError(failure.message);
+      if (controller.signal.aborted) return;
+      if (failure.status === 401 && onAuthExpired) onAuthExpired();
+      else setError(failure.message);
     });
     return () => controller.abort();
-  }, [attempt, batchId, cachedRecipes, load]);
+  }, [attempt, batchId, cachedRecipes, linkedDate, load, onAuthExpired]);
 
   if (error) return <HistoryRequestError message={error} onRetry={() => { setError(""); setAttempt((n) => n + 1); }} />;
   if (!batch) return <p className="empty" role="status">추천 메뉴를 불러오는 중이에요.</p>;
   if (!batch.recipes.length) return <p className="empty">이 날짜에 저장된 메뉴가 없어요.</p>;
 
-  return <><RecommendationNotices notices={batch.notices} />
+  return <>{linkedDate && <p><HistoryDate date={batch.date} today={linkedDate} /></p>}
+    <RecommendationNotices notices={batch.notices} />
     {batch.sharedIngredients?.length > 0 && <div className="history-recipes">
       <h3>공동 조리 전체 재료</h3>
       <RecipeIngredients ingredients={batch.sharedIngredients} />
@@ -51,6 +54,16 @@ function PastMenus({ batchId, load, cachedRecipes, onRecipe }) {
       </button>
     </li>)}
   </ul></>;
+}
+
+export function LinkedRecommendation({ batchId, date, load, onAuthExpired, onRecipe }) {
+  const cachedRecipes = useRef(new Map());
+  return <>
+    <div className="page-intro"><h1>이유식 추천</h1></div>
+    <section className="card history-batch">
+      <PastMenus batchId={batchId} load={load} cachedRecipes={cachedRecipes.current} linkedDate={date} onAuthExpired={onAuthExpired} onRecipe={onRecipe} />
+    </section>
+  </>;
 }
 
 function RecipeSearchResults({ query, date, load, onRecipe }) {

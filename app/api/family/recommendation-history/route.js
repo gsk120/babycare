@@ -15,7 +15,7 @@ export async function GET(request) {
     const batchId = query.get("batchId");
     if (search !== null) return json(await searchPastRecipes(pool, user.id, search, query.get("cursor")));
     if (itemId !== null) return json(await readPastRecipe(pool, user.id, itemId));
-    if (batchId !== null) return json(await readPastRecommendation(pool, user.id, batchId));
+    if (batchId !== null) return json(await readPastRecommendation(pool, user.id, batchId, query.get("includeToday") === "1"));
     return json(await readRecommendationHistory(pool, user.id, query.get("before")));
   } catch (error) {
     return errorResponse(error);

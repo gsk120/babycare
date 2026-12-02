@@ -1,17 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList,
   CookingPot, House, KeyRound, LogOut, Package, Plus, Settings as SettingsIcon,
-  Smartphone, UserRound, Utensils, X,
+  UserRound, Utensils, X,
 } from "lucide-react";
 import { formatDate, monthsOld, shoppingList, stages, todayInKorea, units, weekdays } from "./model";
 import { cookingStepTitle } from "../lib/cooking-steps.js";
 import { createRecipeImageCache, recipeImagePollInterval } from "./recipe-image-cache.js";
-import { RecommendationHistory } from "./recommendation-history.jsx";
+import { RecommendationHistory, LinkedRecommendation } from "./recommendation-history.jsx";
 import { RecommendationNotices } from "./recommendation-notices.jsx";
 import { RecipeIngredients } from "./recipe-ingredients.jsx";
+import { PushSettings, unsubscribeBrowserPush } from "./push-settings.jsx";
 
 const tabs = [
   { id: "today", name: "오늘", Icon: House },
@@ -20,6 +21,7 @@ const tabs = [
   { id: "settings", name: "설정", Icon: SettingsIcon },
 ];
 const historyRoute = "recommendation-history";
+const notificationRoute = /^recommendation\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const routes = new Set([...tabs.map((tab) => tab.id), historyRoute, "login", "signup"]);
 
 function SectionTitle({ title, children }) {
@@ -333,13 +335,9 @@ function RecordForm({ recipe, recipes, date, onSave, saving }) {
   </form>;
 }
 
-function SettingsPage({ profile, familyName, date, onSave, onLogout, onChangePassword, saving }) {
+function SettingsPage({ profile, familyName, date, onSave, onLogout, onChangePassword, onPushBusy, saving }) {
   const [days, setDays] = useState(profile.days);
-  const [device, setDevice] = useState("iphone");
   const [error, setError] = useState("");
-  useEffect(() => {
-    if (/Android/i.test(navigator.userAgent)) setDevice("android");
-  }, []);
   function submit(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -377,15 +375,7 @@ function SettingsPage({ profile, familyName, date, onSave, onLogout, onChangePas
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary-button full" type="submit" disabled={saving}>{saving ? "저장 중…" : "설정 저장"}</button>
     </form>
-    <section className="card settings-card settings-after">
-      <SectionTitle title="휴대폰 알림"><Smartphone className="accent" size={21} /></SectionTitle>
-      <div className="filter-group" aria-label="휴대폰 운영체제">
-        <button className={device === "iphone" ? "selected" : ""} aria-pressed={device === "iphone"} onClick={() => setDevice("iphone")}>아이폰</button>
-        <button className={device === "android" ? "selected" : ""} aria-pressed={device === "android"} onClick={() => setDevice("android")}>안드로이드</button>
-      </div>
-      <p>{device === "iphone" ? "Safari에서 공유 메뉴를 열고 홈 화면에 추가해요. 추가된 아이콘에서 웹앱을 열고 알림을 허용해요." : "Chrome에서 웹앱을 열고 알림 권한을 허용해요. 이미 차단했다면 Chrome의 사이트 설정에서 알림을 허용해요."}</p>
-      <span className="muted">실제 알림 연결은 이후 단계에서 제공돼요.</span>
-    </section>
+    <PushSettings request={request} saving={saving} onBusy={onPushBusy} />
     <div className="card stack settings-after">
       <button className="list-row" onClick={onChangePassword} disabled={saving}><span className="list-icon"><KeyRound size={19} /></span><strong>비밀번호 변경</strong><ChevronRight className="chevron end" size={17} /></button>
       <button className="list-row" onClick={onLogout} disabled={saving}><span className="list-icon"><LogOut size={19} /></span><strong>로그아웃</strong><ChevronRight className="chevron end" size={17} /></button>
@@ -501,6 +491,7 @@ function AuthView({ signup, onLogin, initialError }) {
 
 export default function Babycare() {
   const [page, setPage] = useState("today");
+  const [notificationBatchId, setNotificationBatchId] = useState(null);
   const [data, setData] = useState(null);
   const [date, setDate] = useState(todayInKorea);
   const [loading, setLoading] = useState(true);
@@ -510,6 +501,7 @@ export default function Babycare() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [imageCache] = useState(() => createRecipeImageCache((itemId, signal) => {
     const query = new URLSearchParams({ itemId });
     return request("/api/family/recipe-images?" + query, { signal });
@@ -519,6 +511,7 @@ export default function Babycare() {
   useEffect(() => {
     function syncRoute() {
       const route = window.location.hash.slice(1);
+      setNotificationBatchId(route.match(notificationRoute)?.[1] ?? null);
       setPage(routes.has(route) ? route : "today");
       setOverlay(null);
       window.scrollTo(0, 0);
@@ -551,8 +544,8 @@ export default function Babycare() {
 
   const recipes = data?.recommendation?.recipes ?? [];
   const currentPage = data && (page === "login" || page === "signup") ? "today" : page;
-  const currentTab = currentPage === historyRoute ? "records" : currentPage;
-  const firstRecipeId = currentPage === "today" ? recipes[0]?.id : undefined;
+  const currentTab = notificationBatchId || currentPage === historyRoute ? "records" : currentPage;
+  const firstRecipeId = currentPage === "today" && !notificationBatchId ? recipes[0]?.id : undefined;
   useEffect(() => {
     if (!firstRecipeId) return;
     let closed = false;
@@ -564,6 +557,12 @@ export default function Babycare() {
     return () => { closed = true; clearTimeout(timer); };
   }, [firstRecipeId, imageCache]);
   useEffect(() => () => imageCache.clear(), [imageCache]);
+  const returnToLoginForRecommendation = useCallback(() => {
+    imageCache.clear();
+    setOverlay(null);
+    setError("");
+    setData(null);
+  }, [imageCache]);
   const close = () => { setOverlay(null); setError(""); };
   const show = (modal) => { setError(""); setOverlay(modal); };
   const openRecord = (recipe = null) => show({ type: "record", recipe });
@@ -583,16 +582,17 @@ export default function Babycare() {
     imageCache.clear();
     setData(await request("/api/family"));
     setNotice("");
-    window.location.hash = "today";
+    if (!notificationBatchId) window.location.hash = "today";
   }
 
   async function logout() {
-    if (operation.current) return;
+    if (operation.current || pushBusy) return;
     operation.current = true;
     setSaving(true);
     setError("");
     try {
       await request("/api/session", { method: "DELETE" });
+      await unsubscribeBrowserPush();
       imageCache.clear();
       close();
       setNotice("");
@@ -673,12 +673,14 @@ export default function Babycare() {
       {!loading && !loadError && !data && <AuthView key={page === "signup" ? "signup" : "login"} signup={page === "signup"} onLogin={login} initialError={error} />}
       {data && <>
         {!overlay && error && <p className="error page-error" role="alert">{error}</p>}
-        {currentPage === "today" && <Today data={data} date={date} onRecipe={openRecipe} onRecord={openRecord} />}
+        {notificationBatchId && <LinkedRecommendation key={notificationBatchId} batchId={notificationBatchId} date={date}
+          load={loadRecommendationHistory} onAuthExpired={returnToLoginForRecommendation} onRecipe={openRecipe} />}
+        {!notificationBatchId && currentPage === "today" && <Today data={data} date={date} onRecipe={openRecipe} onRecord={openRecord} />}
         {currentPage === "inventory" && <Inventory entries={data.inventory} onAdd={() => show({ type: "inventory" })} onEdit={(item) => show({ type: "inventory", item })} />}
-        {currentTab === "records" && <RecordsPage history={currentPage === historyRoute} entries={data.records} date={date}
+        {!notificationBatchId && currentTab === "records" && <RecordsPage history={currentPage === historyRoute} entries={data.records} date={date}
           onAdd={() => openRecord()} onRecipe={openRecipe} saving={saving}
           onDeleteFeedback={(id) => show({ type: "deleteFeedback", id })} />}
-        {currentPage === "settings" && <SettingsPage profile={data.profile} familyName={data.family.name} date={date} saving={saving} onLogout={logout} onChangePassword={() => show({ type: "password" })} onSave={(profile) => save("profile", profile, "설정을 저장했어요.")} />}
+        {currentPage === "settings" && <SettingsPage profile={data.profile} familyName={data.family.name} date={date} saving={saving || pushBusy} onPushBusy={setPushBusy} onLogout={logout} onChangePassword={() => show({ type: "password" })} onSave={(profile) => save("profile", profile, "설정을 저장했어요.")} />}
       </>}
     </main>
     {data && <nav className="bottom-nav" aria-label="주 메뉴">
